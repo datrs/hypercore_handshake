@@ -166,10 +166,6 @@ impl SansIoCipher {
         }
     }
 
-    fn _keep_alive(&self) {
-        todo!("Add keepalive. Send ping every 10 seconds, if no other message had been sent")
-    }
-
     #[instrument(skip_all, err)]
     fn handshake_start(&mut self, payload: &[u8]) -> Result<(), std::io::Error> {
         match replace(&mut self.state, State::Invalid) {
@@ -179,7 +175,14 @@ impl SansIoCipher {
                 self.state = State::InitiatorIkSent(s2);
                 Ok(())
             }
-            _e => todo!("{_e:?}"),
+            other => {
+                let error = IoError::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("can't start a handshake in state {other:?}"),
+                );
+                self.state = other;
+                Err(error)
+            }
         }
     }
 
@@ -328,7 +331,10 @@ impl SansIoCipher {
                             self.plain_rx.push_back(Event::Message(encrypted_msg));
                             made_progress = true;
                         }
-                        Err(_e) => todo!("How should we handle an error in receiving a message?"),
+                        Err(e) => {
+                            self.state = State::Ready(s);
+                            return Err(e);
+                        }
                     }
                 }
 
@@ -651,7 +657,8 @@ impl Cipher {
         self.inner.poll_encrypt_decrypt()
     }
 
-    /// pull in new incomming encrypted messages.
+    /// Pull in new incoming encrypted messages. A read error is queued in their place, so it
+    /// reaches the caller in order, as an [`Event::ErrStuff`] or an error from `poll_flush`.
     #[instrument(skip_all)]
     fn poll_incoming_encrypted(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         while let Poll::Ready(Some(result)) =
@@ -661,19 +668,13 @@ impl Cipher {
                 Ok(_) => {
                     self.inner.encrypted_rx.push_back(result);
                 }
-                Err(e) => match e.kind() {
-                    std::io::ErrorKind::UnexpectedEof => {
-                        // this happens when nothing can be read from udx? I think?
-                        return Poll::Pending;
-                    }
-                    std::io::ErrorKind::ConnectionReset => {
-                        // idk???
-                        return Poll::Pending;
-                    }
-                    e => {
-                        todo!("some other error?? add these as we find them: {e}")
-                    }
-                },
+                Err(e) => {
+                    warn!(error = %e, kind = ?e.kind(), "reading from the cipher's IO failed");
+                    self.inner
+                        .encrypted_rx
+                        .push_back(Err(io_failed("receive", e)));
+                    return Poll::Ready(());
+                }
             }
         }
         Poll::Ready(())
@@ -947,13 +948,17 @@ mod tests {
         }
     }
 
-    /// IO whose every operation fails with `kind` and an empty message, as UDX's remote close
-    /// does.
-    struct FailingIo(std::io::ErrorKind);
+    /// IO that fails with `kind` and an empty message, as UDX's remote close does. Whatever
+    /// doesn't fail succeeds, except reads, which wait forever.
+    struct FailingIo {
+        kind: std::io::ErrorKind,
+        fails_reads: bool,
+        fails_writes: bool,
+    }
 
     impl FailingIo {
         fn error(&self) -> IoError {
-            IoError::new(self.0, "")
+            IoError::new(self.kind, "")
         }
     }
 
@@ -961,7 +966,11 @@ mod tests {
         type Item = Result<Vec<u8>, IoError>;
 
         fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-            Poll::Pending
+            if self.fails_reads {
+                Poll::Ready(Some(Err(self.error())))
+            } else {
+                Poll::Pending
+            }
         }
     }
 
@@ -977,20 +986,112 @@ mod tests {
         }
 
         fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), IoError>> {
-            Poll::Ready(Err(self.error()))
+            if self.fails_writes {
+                Poll::Ready(Err(self.error()))
+            } else {
+                Poll::Ready(Ok(()))
+            }
         }
 
         fn poll_close(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), IoError>> {
-            Poll::Ready(Err(self.error()))
+            if self.fails_writes {
+                Poll::Ready(Err(self.error()))
+            } else {
+                Poll::Ready(Ok(()))
+            }
         }
     }
 
-    /// An initiator whose IO fails every operation with `kind`.
-    fn initiator_over_failing_io(kind: std::io::ErrorKind) -> Cipher {
+    fn initiator_over(io: FailingIo) -> Cipher {
         let keypair = hc_specific::generate_keypair().unwrap();
         let remote_public_key = keypair.public.try_into().unwrap();
         let initiator_state = SecStream::new_initiator_ik(&remote_public_key, &[]).unwrap();
-        Cipher::new_init(Box::new(FailingIo(kind)), initiator_state)
+        Cipher::new_init(Box::new(io), initiator_state)
+    }
+
+    fn initiator_over_failing_io(kind: std::io::ErrorKind) -> Cipher {
+        initiator_over(FailingIo {
+            kind,
+            fails_reads: false,
+            fails_writes: true,
+        })
+    }
+
+    /// Reading used to `todo!()` on any error but these two, which then waited forever.
+    #[test]
+    fn a_read_error_during_the_handshake_is_reported() {
+        for kind in [
+            std::io::ErrorKind::TimedOut,
+            std::io::ErrorKind::UnexpectedEof,
+            std::io::ErrorKind::ConnectionReset,
+        ] {
+            let mut machine = initiator_over(FailingIo {
+                kind,
+                fails_reads: true,
+                fails_writes: false,
+            });
+            let waker = futures::task::noop_waker();
+            let mut cx = std::task::Context::from_waker(&waker);
+
+            let Poll::Ready(Some(Event::ErrStuff(error))) =
+                Pin::new(&mut machine).poll_next(&mut cx)
+            else {
+                panic!("a {kind:?} read error should be reported");
+            };
+
+            assert_eq!(error.kind(), kind);
+            assert!(
+                error.to_string().starts_with("receive failed"),
+                "{kind:?}: {error}"
+            );
+        }
+    }
+
+    /// Once the handshake is done, a queued read error used to hit a `todo!()`.
+    #[tokio::test]
+    async fn a_read_error_after_the_handshake_is_reported() -> Result<(), Error> {
+        let (_, (lss, rss)) = new_connected_secret_streams();
+        let (lio, rio, inject_into_right) = new_connected_streams_with_injector();
+        let (mut lm, mut rm) = (
+            Cipher::new_init(Box::new(lio), lss),
+            Cipher::new_resp(Box::new(rio), rss),
+        );
+        let (rl, rr) = join!(lm.complete_handshake(), rm.complete_handshake());
+        rl?;
+        rr?;
+
+        inject_into_right
+            .unbounded_send(Err(IoError::new(std::io::ErrorKind::TimedOut, "")))
+            .unwrap();
+
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), rm.next())
+            .await
+            .expect("the read error should be reported, not waited on forever");
+        let Some(Event::ErrStuff(error)) = event else {
+            panic!("expected the read error, got {event:?}");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(
+            rm.ready(),
+            "a read error leaves the cipher in its ready state"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn starting_a_handshake_twice_is_an_error() -> Result<(), Error> {
+        let (_, (initiator_state, _)) = new_connected_secret_streams();
+        let (mock_io, _io_tx, _out_rx) = create_mock_io_pair();
+        let mut machine = Cipher::new_init(Box::new(mock_io), initiator_state);
+        machine.handshake_start(b"first")?;
+
+        let error = machine
+            .handshake_start(b"second")
+            .expect_err("a handshake can only start once");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(matches!(machine.inner.state, State::InitiatorIkSent(_)));
+        Ok(())
     }
 
     /// The flush error used to be `Other` with a fixed message, which hid a remote close.
@@ -1090,6 +1191,30 @@ mod tests {
             receiver: res_left_rx,
         };
         (left, right)
+    }
+
+    /// Like [`new_connected_streams`], plus a sender for injecting results into what the right
+    /// side reads.
+    fn new_connected_streams_with_injector() -> (
+        impl CipherIo<Error = std::io::Error>,
+        impl CipherIo<Error = std::io::Error>,
+        mpsc::UnboundedSender<Result<Vec<u8>, std::io::Error>>,
+    ) {
+        let (left_tx, left_rx) = mpsc::unbounded();
+        let (right_tx, right_rx) = mpsc::unbounded();
+        let (inject_tx, inject_rx) = mpsc::unbounded();
+        let left = MockIo {
+            sender: left_tx,
+            receiver: right_rx.map(|msg: Vec<u8>| Ok::<_, std::io::Error>(msg)),
+        };
+        let right = MockIo {
+            sender: right_tx,
+            receiver: futures::stream::select(
+                left_rx.map(|msg: Vec<u8>| Ok::<_, std::io::Error>(msg)),
+                inject_rx,
+            ),
+        };
+        (left, right, inject_tx)
     }
 
     fn connected_machines() -> (snow::Keypair, (Cipher, Cipher)) {
