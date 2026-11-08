@@ -13,6 +13,16 @@ pub enum Error {
     /// Error from [`std::io`]
     #[error("{0}")]
     StdIoError(#[from] std::io::Error),
+    /// An operation on [`crate::Cipher`]'s IO failed. The underlying error's kind is part of the
+    /// message because transports often leave the message itself empty.
+    #[error("{operation} failed ({kind}): {source}", kind = .source.kind())]
+    Io {
+        /// What was being done when the IO failed.
+        operation: &'static str,
+        /// The error the IO returned.
+        #[source]
+        source: std::io::Error,
+    },
     /// Remote public key required for IK pattern
     #[error("IK pattern requires remote public key")]
     MissingRemoteKey,

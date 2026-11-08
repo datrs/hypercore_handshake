@@ -430,6 +430,12 @@ pub enum Event {
     ErrStuff(IoError),
 }
 
+/// Wrap an error from [`Cipher`]'s IO with what was being done, keeping its kind so callers can
+/// still tell, for example, a remote close from a timeout.
+fn io_failed(operation: &'static str, source: IoError) -> IoError {
+    IoError::new(source.kind(), Error::Io { operation, source })
+}
+
 /// Supertrait for duplex channel required by [`Cipher`]
 pub trait CipherIo:
     Stream<Item = Result<Vec<u8>, IoError>> + Sink<Vec<u8>> + Send + Sync + Unpin + 'static
@@ -678,18 +684,14 @@ impl Cipher {
         while let Some(msg) = self.inner.encrypted_tx.pop_front() {
             match Pin::new(&mut self.get_io().unwrap()).poll_ready(cx) {
                 Poll::Ready(Ok(())) => {
-                    if let Err(_e) =
+                    if let Err(e) =
                         Pin::new(&mut self.get_io().expect("Missing IO")).start_send(msg)
                     {
-                        return Poll::Ready(Err(IoError::other(
-                            "Send failed: TODO Error should have fmt::Debug here",
-                        )));
+                        return Poll::Ready(Err(io_failed("send", e)));
                     }
                 }
-                Poll::Ready(Err(_e)) => {
-                    return Poll::Ready(Err(IoError::other(
-                        "IO error: TODO Error should have fmt::Debug here",
-                    )));
+                Poll::Ready(Err(e)) => {
+                    return Poll::Ready(Err(io_failed("waiting to send", e)));
                 }
                 Poll::Pending => {
                     self.inner.encrypted_tx.push_front(msg);
@@ -700,9 +702,7 @@ impl Cipher {
 
         match Pin::new(&mut self.get_io().expect("Missing IO")).poll_flush(cx) {
             Poll::Ready(Ok(())) => Poll::Ready(Ok(())),
-            Poll::Ready(Err(_e)) => Poll::Ready(Err(IoError::other(
-                "Flush failed: TODO Error should have fmt::Debug here",
-            ))),
+            Poll::Ready(Err(e)) => Poll::Ready(Err(io_failed("flush", e))),
             Poll::Pending => Poll::Pending,
         }
     }
@@ -865,9 +865,7 @@ impl Sink<Vec<u8>> for Cipher {
                 // Now close the underlying IO
                 Pin::new(&mut self.get_io().expect("Missing IO"))
                     .poll_close(cx)
-                    .map_err(|_e| {
-                        IoError::other("Close failed TODO Error should have fmt::debug here")
-                    })
+                    .map_err(|e| io_failed("close", e))
             }
             Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
             Poll::Pending => Poll::Pending,
@@ -947,6 +945,99 @@ mod tests {
         ) -> Poll<Result<(), Self::Error>> {
             Poll::Ready(Ok(()))
         }
+    }
+
+    /// IO whose every operation fails with `kind` and an empty message, as UDX's remote close
+    /// does.
+    struct FailingIo(std::io::ErrorKind);
+
+    impl FailingIo {
+        fn error(&self) -> IoError {
+            IoError::new(self.0, "")
+        }
+    }
+
+    impl Stream for FailingIo {
+        type Item = Result<Vec<u8>, IoError>;
+
+        fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Pending
+        }
+    }
+
+    impl Sink<Vec<u8>> for FailingIo {
+        type Error = IoError;
+
+        fn poll_ready(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), IoError>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn start_send(self: Pin<&mut Self>, _item: Vec<u8>) -> Result<(), IoError> {
+            Ok(())
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), IoError>> {
+            Poll::Ready(Err(self.error()))
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), IoError>> {
+            Poll::Ready(Err(self.error()))
+        }
+    }
+
+    /// An initiator whose IO fails every operation with `kind`.
+    fn initiator_over_failing_io(kind: std::io::ErrorKind) -> Cipher {
+        let keypair = hc_specific::generate_keypair().unwrap();
+        let remote_public_key = keypair.public.try_into().unwrap();
+        let initiator_state = SecStream::new_initiator_ik(&remote_public_key, &[]).unwrap();
+        Cipher::new_init(Box::new(FailingIo(kind)), initiator_state)
+    }
+
+    /// The flush error used to be `Other` with a fixed message, which hid a remote close.
+    #[test]
+    fn an_io_failure_keeps_its_kind_and_says_what_it_was() {
+        let mut machine = initiator_over_failing_io(std::io::ErrorKind::UnexpectedEof);
+        let waker = futures::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+
+        let Poll::Ready(Err(error)) = Pin::new(&mut machine).poll_flush(&mut cx) else {
+            panic!("a failing flush should be reported");
+        };
+
+        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+        assert_eq!(error.to_string(), "flush failed (unexpected end of file): ");
+        let Some(Error::Io { operation, source }) = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<Error>())
+        else {
+            panic!("expected Error::Io inside, got {error:?}");
+        };
+        assert_eq!(*operation, "flush");
+        assert_eq!(source.kind(), std::io::ErrorKind::UnexpectedEof);
+        // `io::Error::source` skips its wrapper, so the original is the first link in the chain.
+        let first_link = std::error::Error::source(&error)
+            .and_then(|link| link.downcast_ref::<IoError>())
+            .expect("the original error is reachable through `source`");
+        assert_eq!(first_link.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn a_failing_close_says_so() {
+        let mut machine = initiator_over_failing_io(std::io::ErrorKind::ConnectionReset);
+        let waker = futures::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+
+        // Close flushes first, so a failing flush is what close reports.
+        let Poll::Ready(Err(error)) = Pin::new(&mut machine).poll_close(&mut cx) else {
+            panic!("a failing close should be reported");
+        };
+
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+        assert!(
+            error
+                .to_string()
+                .starts_with("flush failed (connection reset)")
+        );
     }
 
     #[expect(clippy::type_complexity)]
