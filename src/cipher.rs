@@ -166,6 +166,10 @@ impl SansIoCipher {
         }
     }
 
+    fn _keep_alive(&self) {
+        todo!("Add keepalive. Send ping every 10 seconds, if no other message had been sent")
+    }
+
     #[instrument(skip_all, err)]
     fn handshake_start(&mut self, payload: &[u8]) -> Result<(), std::io::Error> {
         match replace(&mut self.state, State::Invalid) {
@@ -839,12 +843,12 @@ impl Sink<Vec<u8>> for Cipher {
         // Send any pending encrypted data to IO
         match self.poll_outgoing_encrypted(cx) {
             Poll::Ready(Ok(())) => {
-                // Check if we have any pending plaintext that hasn't been encrypted yet
+                // Check if we have any pending plaintext that hasn't been encrypted yet.
+                // If so, we're waiting for an incoming handshake message to advance state;
+                // poll_incoming_encrypted above already registered an I/O waker.
                 if self.inner.plain_tx.is_empty() {
                     Poll::Ready(Ok(()))
                 } else {
-                    // Still have pending plaintext, not fully flushed
-                    cx.waker().wake_by_ref();
                     Poll::Pending
                 }
             }
