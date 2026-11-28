@@ -364,13 +364,26 @@ pub mod hc_specific {
 }
 
 impl SecStream<Initiator<IK, Start>> {
-    /// Create an initiator using the IK pattern (requires knowing remote's public key)
+    /// Create an initiator using the IK pattern (requires knowing remote's public key), with a
+    /// freshly generated local keypair
     pub fn new_initiator_ik(
         remote_public_key: &[u8; PUBLIC_KEYLEN],
         prologue: &[u8],
     ) -> Result<Self, Error> {
-        let key_pair = hc_specific::generate_keypair()?;
+        Self::new_initiator_ik_with_keypair(
+            &hc_specific::generate_keypair()?,
+            remote_public_key,
+            prologue,
+        )
+    }
 
+    /// Create an initiator using the IK pattern with `key_pair` as our static key, so the
+    /// responder learns it as our identity (JS: `dht.connect(key, { keyPair })`)
+    pub fn new_initiator_ik_with_keypair(
+        key_pair: &Keypair,
+        remote_public_key: &[u8; PUBLIC_KEYLEN],
+        prologue: &[u8],
+    ) -> Result<Self, Error> {
         let state = hc_specific::builder(HandshakePattern::IK)
             .prologue(prologue)?
             .local_private_key(&key_pair.private)?
@@ -383,6 +396,7 @@ impl SecStream<Initiator<IK, Start>> {
             state,
             local_public_key: key_pair
                 .public
+                .clone()
                 .try_into()
                 .expect("Wrong sized key from snow?"),
             msg_buf: [0; 1024],

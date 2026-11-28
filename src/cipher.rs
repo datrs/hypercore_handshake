@@ -533,6 +533,18 @@ impl Cipher {
         Self::new_dht_init_with_pattern(io, HandshakePattern::IK, Some(remote_pub_key), prologue)
     }
 
+    /// Create a new initiator (IK pattern) with `keypair` as our static key, so the responder
+    /// learns it as our identity
+    pub fn new_dht_init_from_private(
+        io: Option<Box<dyn CipherIo<Error = std::io::Error>>>,
+        keypair: &snow::Keypair,
+        remote_pub_key: &[u8; PUBLIC_KEYLEN],
+        prologue: &[u8],
+    ) -> Result<Self, Error> {
+        let ss = SecStream::new_initiator_ik_with_keypair(keypair, remote_pub_key, prologue)?;
+        Ok(Self::new(io, SansIoCipher::new(State::InitiatorIkStart(ss))))
+    }
+
     /// Create a new initiator (IK pattern)
     pub fn new_init(
         io: Box<dyn CipherIo<Error = std::io::Error>>,
