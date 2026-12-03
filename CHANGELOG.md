@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* `Cipher`'s stream ends (`None`) once the other side closes the connection and everything it
+  sent has been handed out, instead of staying pending forever.
+
 ### Removed
 
 

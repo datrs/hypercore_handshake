@@ -10,7 +10,7 @@ use std::{
 
 use crypto_secretstream::Tag;
 use futures::{Sink, Stream};
-use tracing::{instrument, trace, warn};
+use tracing::{debug, instrument, trace, warn};
 
 use crate::{
     Error, HandshakePattern, IK, XX,
@@ -479,6 +479,9 @@ where
 pub struct Cipher {
     io: Option<Box<dyn CipherIo<Error = std::io::Error>>>,
     inner: SansIoCipher,
+    /// Whether the IO has ended: the other side closed the connection. Once everything it sent
+    /// has been decrypted and handed out, the [`Stream`] ends too.
+    io_ended: bool,
 }
 
 impl Debug for Cipher {
@@ -493,7 +496,11 @@ impl Debug for Cipher {
 impl Cipher {
     /// Create a new [`Cipher`]
     pub fn new(io: Option<Box<dyn CipherIo<Error = std::io::Error>>>, inner: SansIoCipher) -> Self {
-        Self { io, inner }
+        Self {
+            io,
+            inner,
+            io_ended: false,
+        }
     }
 
     fn is_initiator(&self) -> bool {
@@ -673,9 +680,19 @@ impl Cipher {
     /// reaches the caller in order, as an [`Event::ErrStuff`] or an error from `poll_flush`.
     #[instrument(skip_all)]
     fn poll_incoming_encrypted(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        while let Poll::Ready(Some(result)) =
-            Pin::new(&mut self.get_io().expect("Missing IO")).poll_next(cx)
-        {
+        if self.io_ended {
+            return Poll::Ready(());
+        }
+        loop {
+            let result = match Pin::new(&mut self.get_io().expect("Missing IO")).poll_next(cx) {
+                Poll::Ready(Some(result)) => result,
+                Poll::Ready(None) => {
+                    debug!("the cipher's IO ended: the other side closed the connection");
+                    self.io_ended = true;
+                    return Poll::Ready(());
+                }
+                Poll::Pending => return Poll::Pending,
+            };
             match result {
                 Ok(_) => {
                     self.inner.encrypted_rx.push_back(result);
@@ -689,7 +706,6 @@ impl Cipher {
                 }
             }
         }
-        Poll::Ready(())
     }
 
     #[instrument(skip_all)]
@@ -794,6 +810,10 @@ impl Stream for Cipher {
             }
         }
 
+        // Nothing left to hand out, and nothing more will come.
+        if self.io_ended && self.inner.plain_rx.is_empty() {
+            return Poll::Ready(None);
+        }
         // No messages ready and no progress can be made
         Poll::Pending
     }
@@ -1352,6 +1372,33 @@ mod tests {
 
         Ok(())
     }
+
+    /// When the other side goes away, its messages are still delivered, then the stream ends,
+    /// rather than waiting forever for more.
+    #[tokio::test]
+    async fn the_stream_ends_after_the_other_side_closes() -> Result<(), Error> {
+        let (_, (mut lm, mut rm)) = connected_machines();
+        let (rl, rr) = join!(lm.complete_handshake(), rm.complete_handshake());
+        rl?;
+        rr?;
+
+        lm.send(b"one".to_vec()).await?;
+        lm.send(b"two".to_vec()).await?;
+        drop(lm);
+
+        for expected in [b"one", b"two"] {
+            let Some(Event::Message(message)) = rm.next().await else {
+                panic!("expected a message before the end");
+            };
+            assert_eq!(message, expected.to_vec());
+        }
+        let end = tokio::time::timeout(std::time::Duration::from_secs(1), rm.next())
+            .await
+            .expect("the stream should end once the other side has closed");
+        assert!(end.is_none(), "expected the end, got {end:?}");
+        Ok(())
+    }
+
     #[tokio::test]
     async fn test_machine_sink_multiple_messages() -> Result<(), Error> {
         let (_, (mut lm, mut rm)) = connected_machines();
