@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `Cipher`'s stream ends (`None`) once the other side closes the connection and everything it
   sent has been handed out, instead of staying pending forever.
+* Breaking: `Error::NoIoSetError` and `Error::StdIoError` are renamed to `Error::NoIoSet` and
+  `Error::StdIo`.
+* Clippy now lints the public API too (`avoid-breaking-exported-api = false` in `.clippy.toml`).
 
 ### Removed
 

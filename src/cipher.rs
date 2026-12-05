@@ -662,7 +662,7 @@ impl Cipher {
         if let Some(io) = self.io.as_mut() {
             return Ok(io);
         }
-        Err(IoError::other(Error::NoIoSetError))
+        Err(IoError::other(Error::NoIoSet))
     }
     /// Set the IO connection for sending and receiving encrypted messages.
     pub fn set_io(&mut self, io: Box<dyn CipherIo<Error = std::io::Error>>) {

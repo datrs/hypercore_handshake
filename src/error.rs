@@ -9,10 +9,10 @@ pub enum Error {
     SecretStream(crypto_secretstream::aead::Error),
     /// Missing IO in [`crate::Cipher`]
     #[error("Cipher IO is not set.")]
-    NoIoSetError,
+    NoIoSet,
     /// Error from [`std::io`]
     #[error("{0}")]
-    StdIoError(#[from] std::io::Error),
+    StdIo(#[from] std::io::Error),
     /// An operation on [`crate::Cipher`]'s IO failed. The underlying error's kind is part of the
     /// message because transports often leave the message itself empty.
     #[error("{operation} failed ({kind}): {source}", kind = .source.kind())]
