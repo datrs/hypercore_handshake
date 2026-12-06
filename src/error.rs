@@ -1,3 +1,4 @@
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 /// hypercore_handshake related errors
 pub enum Error {
