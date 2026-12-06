@@ -27,7 +27,7 @@
 //!   → SecStream<EncryptorReady>
 //!   → read_msg()
 //!   → SecStream<Ready>
-//!```
+//! ```
 //!
 //! XX Pattern
 //!

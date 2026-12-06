@@ -549,7 +549,10 @@ impl Cipher {
         prologue: &[u8],
     ) -> Result<Self, Error> {
         let ss = SecStream::new_initiator_ik_with_keypair(keypair, remote_pub_key, prologue)?;
-        Ok(Self::new(io, SansIoCipher::new(State::InitiatorIkStart(ss))))
+        Ok(Self::new(
+            io,
+            SansIoCipher::new(State::InitiatorIkStart(ss)),
+        ))
     }
 
     /// Create a new initiator (IK pattern)
