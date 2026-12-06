@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+### Changed
+
+### Fixed
+
+### Removed
+
+
+
+## [0.7.0] - 2026-12-06
+
+### Added
+
 * `SecStream::new_initiator_ik_with_keypair` and `Cipher::new_dht_init_from_private`: an IK
   initiator with the caller's static keypair, so the responder learns the initiator's identity
   from the handshake (hyperdht's `connect` with a keypair). `new_initiator_ik` still generates
@@ -108,7 +120,8 @@ This release is for helping implement HyperDHT server.
 ### Removed
 
 <!-- next-url -->
-[Unreleased]: https://github.com/cowlicks/hypercore_handshake/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/cowlicks/hypercore_handshake/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/cowlicks/hypercore_handshake/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/cowlicks/hypercore_handshake/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/cowlicks/hypercore_handshake/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/cowlicks/hypercore_handshake/compare/v0.3.0...v0.4.0
