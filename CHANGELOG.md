@@ -11,13 +11,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* `SecStream::new_initiator_ik_with_keypair` and `Cipher::new_dht_init_from_private`: an IK
+  initiator with the caller's static keypair, so the responder learns the initiator's identity
+  from the handshake (hyperdht's `connect` with a keypair). `new_initiator_ik` still generates
+  its key.
+* Breaking: `Error::Io { operation, source }`. Send, flush, close and receive failures wrap the
+  original IO error with the operation that failed and keep its kind, so callers can tell a
+  remote close from a timeout. They used to become `ErrorKind::Other` with a placeholder
+  message.
+
 ### Changed
 
 * `Cipher`'s stream ends (`None`) once the other side closes the connection and everything it
   sent has been handed out, instead of staying pending forever.
 * Breaking: `Error::NoIoSetError` and `Error::StdIoError` are renamed to `Error::NoIoSet` and
   `Error::StdIo`.
+* Breaking: `Error` is `#[non_exhaustive]`; a `match` on it outside this crate needs a `_` arm.
+  Adding a variant is no longer a breaking change.
+* IO and state errors are returned instead of panicking. Any read error is queued in place of
+  the next message and reaches the caller from `poll_next` or `poll_flush`; it used to hit a
+  `todo!()` (killing the replication task when UDX timed out a stream), or, for
+  `UnexpectedEof` and `ConnectionReset`, return `Pending` without a waker and hang. Starting a
+  handshake in the wrong state returns an `InvalidInput` error.
 * Clippy now lints the public API too (`avoid-breaking-exported-api = false` in `.clippy.toml`).
+
+### Fixed
+
+* `poll_flush` no longer spins while plaintext waits on an incomplete handshake.
 
 ### Removed
 
