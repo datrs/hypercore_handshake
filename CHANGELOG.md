@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Bump `ed25519-dalek` to 3, `curve25519-dalek` to 5, `blake2` to 0.11, `sha2` to 0.11 and `rand` to 0.10. `rand_core` 0.6 is now a direct dependency, only for `crypto_secretstream`'s `PushStream::init`.
+
 ### Fixed
 
 ### Removed

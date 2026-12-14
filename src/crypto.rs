@@ -4,7 +4,7 @@ use blake2::{
 };
 use ed25519_dalek::{SecretKey, SigningKey, VerifyingKey};
 
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use sha2::Digest;
 use snow::{
     params::{CipherChoice, DHChoice, HashChoice},
@@ -39,7 +39,7 @@ const NS_RESPONDER: [u8; 32] = [
 /// write hash of handsdake_hash in a domain sep constant to out (32 bytes)
 pub(crate) fn write_stream_id(handshake_hash: &[u8], is_initiator: bool, out: &mut [u8]) {
     let mut hasher =
-        Blake2bMac::<U32>::new_with_salt_and_personal(handshake_hash, &[], &[]).unwrap();
+        Blake2bMac::<U32>::new_with_salt_and_personal(Some(handshake_hash), &[], &[]).unwrap();
     if is_initiator {
         hasher.update(&NS_INITIATOR);
     } else {
@@ -83,8 +83,7 @@ impl Dh for Ed25519 {
     fn generate(&mut self, _: &mut dyn Random) -> Result<(), snow::Error> {
         // NB: Given Random can't be used with ed25519_dalek's SigningKey::generate(),
         // use OS's random here from hypercore.
-        let mut csprng = OsRng;
-        let signing_key = SigningKey::generate(&mut csprng);
+        let signing_key = SigningKey::generate(&mut UnwrapErr(SysRng));
         let secret_key_bytes = signing_key.to_bytes();
         self.privkey[..secret_key_bytes.len()].copy_from_slice(&secret_key_bytes);
         let verifying_key = signing_key.verifying_key();

@@ -109,7 +109,7 @@
     reason = "Using the type definitions would obscure the very types I'm trying to show"
 )]
 use crypto_secretstream::{Header, Key, PullStream, PushStream, Tag};
-use rand::rngs::OsRng;
+use rand_core::OsRng;
 use snow::{HandshakeState, Keypair};
 use std::{fmt::Debug, marker::PhantomData};
 use tracing::error;
