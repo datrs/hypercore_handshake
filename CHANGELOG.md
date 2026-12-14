@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+### Fixed
+
+### Removed
+
+
+
+## [0.8.0] - 2026-12-14
+
+### Added
+
+### Changed
+
 - Bump `ed25519-dalek` to 3, `curve25519-dalek` to 5, `blake2` to 0.11, `sha2` to 0.11 and `rand` to 0.10. `rand_core` 0.6 is now a direct dependency, only for `crypto_secretstream`'s `PushStream::init`.
 
 ### Fixed
@@ -122,7 +134,8 @@ This release is for helping implement HyperDHT server.
 ### Removed
 
 <!-- next-url -->
-[Unreleased]: https://github.com/cowlicks/hypercore_handshake/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/cowlicks/hypercore_handshake/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/cowlicks/hypercore_handshake/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/cowlicks/hypercore_handshake/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/cowlicks/hypercore_handshake/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/cowlicks/hypercore_handshake/compare/v0.4.0...v0.5.0
