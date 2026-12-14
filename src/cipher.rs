@@ -1509,7 +1509,7 @@ mod tests {
         let mut machine = Cipher::new_init(Box::new(mock_io), initiator_state);
 
         // poll_ready should always succeed since we queue internally
-        let mut sink = Box::pin(&mut machine);
+        let mut sink = std::pin::pin!(&mut machine);
         let waker = futures::task::noop_waker();
         let mut cx = std::task::Context::from_waker(&waker);
         let ready_result = sink.as_mut().poll_ready(&mut cx);
